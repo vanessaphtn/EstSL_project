@@ -1,18 +1,41 @@
-# EstSL_project
-
 # Estonian Sign Language Translation (EstSL)
 
-## Project Overview
+We investigate whether training on American Sign Language (ASL) improves
+translation of Estonian Sign Language (EstSL). We use English as the
+target language for both datasets.
 
-This project investigates the effectiveness of transfer learning from
-American Sign Language (ASL) to Estonian Sign Language (EstSL) for
-low-resource sign language translation.
+## 1. Install the dependencies
 
-## Datasets
+After cloning the repository on the University of Tartu HPC, run these
+commands once.
 
-- **How2Sign (ASL):** Used for initial training of the
-  pose-to-text translation model.
-- **Estonian Sign Language (EstSL):** Used for fine-tuning
-  and evaluating cross-lingual transfer learning.
+```bash
+cd ~/EstSL_project
+module load python/3.10.20
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
-English is used as the common target language for both datasets.
+## 2. Download the ASL dataset
+
+Run this command in the activated environment.
+
+```bash
+python scripts/download_asl.py
+```
+
+The script downloads [How2Sign ASL Landmarks](https://huggingface.co/datasets/martinctl/how2sign-asl-landmarks)
+to `data/raw/asl/` (about 12 GB). It includes MediaPipe keypoints and
+English sentences. No videos are downloaded.
+
+The script checks for 35,176 examples and 2,534 keypoint files before preprocessing.
+If the download is interrupted, run the same command again.
+
+## On subsequent logins
+
+```bash
+cd ~/EstSL_project
+module load python/3.10.20
+source .venv/bin/activate
+```
