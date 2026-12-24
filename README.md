@@ -17,20 +17,44 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-## 2. Download the ASL dataset
+## 2. Download the ASL dataset with Slurm
 
-Run this command in the activated environment.
+The [How2Sign ASL Landmarks dataset](https://huggingface.co/datasets/martinctl/how2sign-asl-landmarks)
+provides MediaPipe keypoints and English reference sentences. The download
+uses about 12 GB in `data/raw/asl/` and excludes videos.
+
+Run these commands on the HPC. If your Slurm account differs, replace
+`ealloc_ati-1-tran` with your account name.
 
 ```bash
-python scripts/download_asl.py
+cd ~/EstSL_project
+mkdir -p results/logs
+sbatch --account=ealloc_ati-1-tran slurm/download_asl.sbatch
 ```
 
-The script downloads [How2Sign ASL Landmarks](https://huggingface.co/datasets/martinctl/how2sign-asl-landmarks)
-to `data/raw/asl/` (about 12 GB). It includes MediaPipe keypoints and
-English sentences. No videos are downloaded.
+Save the job ID printed by Slurm. You can now disconnect. The job
+activates `.venv` and runs `scripts/download_asl.py` on a CPU node.
 
-The script checks for 35,176 examples and 2,534 keypoint files before preprocessing.
-If the download is interrupted, run the same command again.
+### Check the download
+
+Replace `12345` with your job ID. The log appears once the job starts.
+
+```bash
+cd ~/EstSL_project
+JOB_ID=12345
+sacct -j "$JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 20 "results/logs/asl-download-${JOB_ID}.out"
+```
+
+A successful job shows `COMPLETED` with exit code `0:0`. The log should
+confirm the counts before preprocessing.
+
+```text
+Found 35,176 examples and 2,534 keypoint files.
+```
+
+If the job fails, check the log before resubmitting. The compute node
+needs internet access to reach Hugging Face.
 
 ## On subsequent logins
 
