@@ -120,3 +120,38 @@ The job keeps every ASL clip, frame, English sentence and original split. Each d
 | `face53_xy` | 53 additional facial points in How2Sign order | 53 pairs of x, y values |
 
 The script interpolates gaps of up to five frames between two observations of the same point. It centers each frame between the shoulders and scales the coordinates by the clip's median shoulder width. Remaining gaps are stored as zeros. Use the saved masks to distinguish missing, interpolated and observed points.
+
+## 6. Visualize the processed keypoints
+
+After Step 5 finishes, run the plotting job from `~/EstSL_project`.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/plot_keypoints.sbatch --samples 10 --seed 42
+```
+
+The job selects 10 training clips from each dataset. It uses one frame per clip with all 128 keypoints present before interpolation. Keep the same seed to repeat the selection.
+
+Replace `12345` with the plotting job ID.
+
+```bash
+JOB_ID=12345
+sacct -j "$JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 20 "results/logs/keypoints-${JOB_ID}.out"
+```
+
+Once the job shows `COMPLETED` with exit code `0:0`, check the image count.
+
+```bash
+find "results/keypoints/${JOB_ID}" -type f -name '*.png' | wc -l
+```
+
+With 10 clips per dataset, expect **81 PNG files**. Open `overview.png` in `results/keypoints/<job-id>/` to choose a sample. Then open the `ASL/` or `EstSL/` folder to compare four numbered images of the same frame.
+
+| Keypoints | Before normalization | After normalization |
+|---|---|---|
+| 75 pose and hand points | `ASL_01_75_before.png` | `ASL_01_75_normalized.png` |
+| 75 points plus 53 facial points | `ASL_01_128_before.png` | `ASL_01_128_normalized.png` |
+
+The numbered close-ups are enlarged independently. To see the effect of normalization, compare the axes, shoulder midpoint and median shoulder width in the **Full pose** panel.
+
+Use `samples.csv` to find the original clip and frame. Use `coordinates.csv` to compare each point's XY values before and after normalization. Frame and keypoint numbers start at zero.
