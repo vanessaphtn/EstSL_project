@@ -3,6 +3,7 @@
 
 # Datasets
 data/
+/dataset/verification/
 
 # Downloaded pretrained models
 models/
