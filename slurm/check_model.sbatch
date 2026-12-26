@@ -1,0 +1,19 @@
+#!/bin/bash
+#SBATCH --job-name=estsl-model
+#SBATCH --partition=main
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=16G
+#SBATCH --time=00:30:00
+#SBATCH --output=results/logs/model-%j.out
+
+# Submit from the project root after creating results/logs.
+set -eo pipefail
+umask 077
+cd "$SLURM_SUBMIT_DIR"
+module load python/3.10.20
+source .venv/bin/activate
+
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_PROGRESS_BARS=1
+export TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+python -B -u -m scripts.check_model "$@"
