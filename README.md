@@ -155,3 +155,67 @@ With 10 clips per dataset, expect **81 PNG files**. Open `overview.png` in `resu
 The numbered close-ups are enlarged independently. To see the effect of normalization, compare the axes, shoulder midpoint and median shoulder width in the **Full pose** panel.
 
 Use `samples.csv` to find the original clip and frame. Use `coordinates.csv` to compare each point's XY values before and after normalization. Frame and keypoint numbers start at zero.
+
+## 7. Check the Uni-Sign keypoint mapping
+
+After Step 5, run this check if you plan to use the Uni-Sign checkpoints. Keep the raw ASL files available. The job compares them with the processed ASL files and checks EstSL against its saved pose and face data. It leaves both datasets unchanged.
+
+```bash
+cd ~/EstSL_project
+mkdir -p dataset/verification
+sbatch --account=ealloc_ati-1-tran slurm/verify_unisign.sbatch
+```
+
+Replace `12345` with the job ID. Read the summary once the job finishes.
+
+```bash
+CHECK_JOB_ID=12345
+sacct -j "$CHECK_JOB_ID" --format=JobID,State,Elapsed,ExitCode
+cat "dataset/verification/unisign-${CHECK_JOB_ID}/summary.txt"
+```
+
+Look for `UNI-SIGN DATA CHECK COMPLETE`. Uni-Sign uses 9 body positions, 21 per hand and 18 facial positions. Our check found the following coverage.
+
+| Dataset | Mapped positions | Mapped facial positions | Frames with all 69 positions usable |
+|---|---:|---:|---:|
+| EstSL | 69/69 | 18/18 | 57,110 of 57,110 |
+| How2Sign ASL | 57/69 | 6/18 | 0 of 5,794,549 |
+
+The EstSL facial mapping is approximate. The ASL keypoint files lack 12 of the proposed facial positions. The check measures coordinate availability. It does not estimate detector confidence or run the model.
+
+The job writes `unisign_mapping.csv` beside the summary. Compare it with the project copy in `configs/`. No output means the tables match apart from possible line endings.
+
+```bash
+diff --strip-trailing-cr configs/unisign_mapping.csv \
+    "dataset/verification/unisign-${CHECK_JOB_ID}/unisign_mapping.csv"
+```
+
+## 8. Download and verify the pretrained models
+
+You can run this CPU job while Step 7 is running. The seven core checkpoints take about 9.8 GB. Keep `models/` out of Git.
+
+```bash
+cd ~/EstSL_project
+mkdir -p results/logs
+sbatch --account=ealloc_ati-1-tran slurm/download_models.sbatch --models core --workers 2
+```
+
+Replace `12345` with the model download job ID.
+
+```bash
+MODEL_JOB_ID=12345
+sacct -j "$MODEL_JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 25 "results/logs/models-${MODEL_JOB_ID}.out"
+du -sh models/*
+```
+
+Expect `COMPLETED` with exit code `0:0` and the message `MODEL DOWNLOAD AND VERIFICATION COMPLETE`. There are six folders because the two Uni-Sign checkpoints share one folder.
+
+| Models | Location under `models/` |
+|---|---|
+| T5-small, T5-base, T5-large | `t5-small/`, `t5-base/`, `t5-large/` |
+| T5 v1.1 base, mT5-base | `t5-v1_1-base/`, `mt5-base/` |
+| Uni-Sign How2Sign | `unisign/how2sign_pose_only_slt.pth` |
+| Uni-Sign OpenASL | `unisign/openasl_pose_only_slt.pth` |
+
+The job verifies file checksums, loads the text model configurations and tokenizers offline, and checks selected Uni-Sign tensor shapes. It does not run translation or training. If the download is interrupted, resubmit the same command. Files that pass verification are reused.
