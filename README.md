@@ -219,3 +219,81 @@ Expect `COMPLETED` with exit code `0:0` and the message `MODEL DOWNLOAD AND VERI
 | Uni-Sign OpenASL | `unisign/openasl_pose_only_slt.pth` |
 
 The job verifies file checksums, loads the text model configurations and tokenizers offline, and checks selected Uni-Sign tensor shapes. It does not run translation or training. If the download is interrupted, resubmit the same command. Files that pass verification are reused.
+
+## 9. Check the dataset loader
+
+The loader reads the existing processed clips and prepares batches for T5 or mT5. It leaves the original files and splits unchanged. This check uses the CPU and a local tokenizer. It does not load model weights or start training.
+
+Run the following command after preparing both datasets and downloading the models. It checks every training clip twice, once with 75 keypoints and once with 128. Use `--batches 2` instead of `--batches 0` for a quick check.
+
+```bash
+cd ~/EstSL_project
+mkdir -p results/logs
+sbatch --account=ealloc_ati-1-tran slurm/check_loader.sbatch --batch-size 128 --batches 0
+```
+
+Replace `12345` with the job ID.
+
+```bash
+LOADER_JOB_ID=12345
+sacct -j "$LOADER_JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 25 "results/logs/loader-${LOADER_JOB_ID}.out"
+```
+
+After the job reports `COMPLETED` with exit code `0:0`, look for `DATA LOADER CHECK COMPLETE` and read the four rows in the report.
+
+```bash
+cat "results/loader/${LOADER_JOB_ID}/summary.csv"
+```
+
+| Training split | Clips per layout | Batches at size 128 | Clips longer than 128 frames |
+|---|---:|---:|---:|
+| ASL | 31,088 | 243 | 15,348 |
+| EstSL | 190 | 2 | 177 |
+
+### How the loader handles different lengths
+
+A batch of 128 contains up to 128 clips. The last batch can be smaller. The frame limit applies to each clip independently.
+
+- A 90-frame clip keeps all 90 frames. A 200-frame clip contributes 128 evenly spaced original frames when the limit is 128.
+- Shorter sequences are padded to the longest sequence in that batch. The attention mask marks padded frames so T5 can ignore them. No extra signing motion is generated.
+- Missing keypoints were handled during preprocessing. The loader keeps the observed, interpolated and usable point masks separate from the frame padding mask.
+- The target limit includes the end token. Padded labels use `-100` so they do not contribute to the loss. Full reference sentences remain available for scoring.
+
+### Settings you can change
+
+Add these arguments after the Slurm filename.
+
+| Argument | Default for the check | Other options |
+|---|---|---|
+| `--dataset` | `separate` | `asl`, `estsl` or `both`. The latter combines the selected split without oversampling. |
+| `--split` | `train` | `val`, `test` or `all`. Each split is checked separately. |
+| `--keypoints` | `75 128` | `75` gives 150 XY values. `128` adds 53 face points for 256 XY values. |
+| `--batch-size` | `128` | Any positive number of clips |
+| `--frame-stride` | `1` | `2` takes every second frame before applying the cap. |
+| `--max-frames` | `128` | Maximum frames per clip after applying the stride |
+| `--max-target-tokens` | `64` | Maximum target length including the end token |
+| `--target-language` | `en` | `et` for EstSL only, or `native` for ASL to English and EstSL to Estonian |
+| `--model` | `t5-v1_1-base` for English, `mt5-base` otherwise | Local tokenizer folder name, e.g. `t5-small`, `t5-base` or `t5-large` |
+| `--pose-mode` | `real` | `zero` keeps the duration and zeros the coordinates. `shuffle-clips` pairs targets with poses from different sentences in the same dataset and split. |
+| `--batches` | `2` | `0` reads every batch per dataset, split and layout. |
+| `--seed` | `42` | Controls training order and mismatched pose pairs. |
+| `--workers` | `0` | Extra data loading processes. Leave at zero for the first check. |
+
+The default batch size follows [Uthus et al. (2023), Section 5.1](https://arxiv.org/abs/2306.15162). The default frame and token limits retain our interim settings. To compare with the paper's sequence settings, use `--frame-stride 2 --max-frames 256 --max-target-tokens 128`. Our XY representation and overflow handling are project choices. If a sequence still exceeds the frame cap after striding, the loader samples uniformly from the retained frames.
+
+### Using the loader in Python
+
+From the repository root with the virtual environment active, the following example reads one ASL training batch.
+
+```python
+from transformers import AutoTokenizer
+from src.dataset import make_loader
+
+tokenizer = AutoTokenizer.from_pretrained("models/t5-v1_1-base", local_files_only=True)
+loader = make_loader(tokenizer, dataset="asl", split="train", keypoints=75, batch_size=128)
+batch = next(iter(loader))
+print(batch["pose"].shape, batch["attention_mask"].shape, batch["labels"].shape)
+```
+
+The Python function builds one loader at a time. Training examples are shuffled each epoch. Validation and test examples keep manifest order. The CPU check does not establish how many clips will fit in GPU memory during training.
