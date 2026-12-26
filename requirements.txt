@@ -10,3 +10,4 @@ pandas==2.3.3
 pyarrow==20.0.0
 sacrebleu==2.6.0
 Pillow>=10.1
+protobuf==7.36.1

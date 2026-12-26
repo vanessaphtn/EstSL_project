@@ -18,4 +18,6 @@ __pycache__/
 # Editor settings
 .vscode/
 
+/models/
+
 /temp/

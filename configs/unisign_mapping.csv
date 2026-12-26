@@ -1,0 +1,70 @@
+stream,slot,coco_wholebody_id,point,correspondence,estsl_source,estsl_source_index,estsl_xy_field,estsl_xy_index,asl_128_index,asl_xy_field,asl_xy_index
+body,0,0,nose,anatomical label,body75_xyz,0,xy,0,0,xy,0
+body,1,3,left_ear,anatomical label,body75_xyz,7,xy,7,7,xy,7
+body,2,4,right_ear,anatomical label,body75_xyz,8,xy,8,8,xy,8
+body,3,5,left_shoulder,anatomical label,body75_xyz,11,xy,11,11,xy,11
+body,4,6,right_shoulder,anatomical label,body75_xyz,12,xy,12,12,xy,12
+body,5,7,left_elbow,anatomical label,body75_xyz,13,xy,13,13,xy,13
+body,6,8,right_elbow,anatomical label,body75_xyz,14,xy,14,14,xy,14
+body,7,9,left_wrist,anatomical label,body75_xyz,15,xy,15,15,xy,15
+body,8,10,right_wrist,anatomical label,body75_xyz,16,xy,16,16,xy,16
+left,0,91,left_hand_wrist,anatomical label,body75_xyz,33,xy,33,33,xy,33
+left,1,92,left_hand_thumb_cmc,anatomical label,body75_xyz,34,xy,34,34,xy,34
+left,2,93,left_hand_thumb_mcp,anatomical label,body75_xyz,35,xy,35,35,xy,35
+left,3,94,left_hand_thumb_ip,anatomical label,body75_xyz,36,xy,36,36,xy,36
+left,4,95,left_hand_thumb_tip,anatomical label,body75_xyz,37,xy,37,37,xy,37
+left,5,96,left_hand_index_mcp,anatomical label,body75_xyz,38,xy,38,38,xy,38
+left,6,97,left_hand_index_pip,anatomical label,body75_xyz,39,xy,39,39,xy,39
+left,7,98,left_hand_index_dip,anatomical label,body75_xyz,40,xy,40,40,xy,40
+left,8,99,left_hand_index_tip,anatomical label,body75_xyz,41,xy,41,41,xy,41
+left,9,100,left_hand_middle_mcp,anatomical label,body75_xyz,42,xy,42,42,xy,42
+left,10,101,left_hand_middle_pip,anatomical label,body75_xyz,43,xy,43,43,xy,43
+left,11,102,left_hand_middle_dip,anatomical label,body75_xyz,44,xy,44,44,xy,44
+left,12,103,left_hand_middle_tip,anatomical label,body75_xyz,45,xy,45,45,xy,45
+left,13,104,left_hand_ring_mcp,anatomical label,body75_xyz,46,xy,46,46,xy,46
+left,14,105,left_hand_ring_pip,anatomical label,body75_xyz,47,xy,47,47,xy,47
+left,15,106,left_hand_ring_dip,anatomical label,body75_xyz,48,xy,48,48,xy,48
+left,16,107,left_hand_ring_tip,anatomical label,body75_xyz,49,xy,49,49,xy,49
+left,17,108,left_hand_pinky_mcp,anatomical label,body75_xyz,50,xy,50,50,xy,50
+left,18,109,left_hand_pinky_pip,anatomical label,body75_xyz,51,xy,51,51,xy,51
+left,19,110,left_hand_pinky_dip,anatomical label,body75_xyz,52,xy,52,52,xy,52
+left,20,111,left_hand_pinky_tip,anatomical label,body75_xyz,53,xy,53,53,xy,53
+right,0,112,right_hand_wrist,anatomical label,body75_xyz,54,xy,54,54,xy,54
+right,1,113,right_hand_thumb_cmc,anatomical label,body75_xyz,55,xy,55,55,xy,55
+right,2,114,right_hand_thumb_mcp,anatomical label,body75_xyz,56,xy,56,56,xy,56
+right,3,115,right_hand_thumb_ip,anatomical label,body75_xyz,57,xy,57,57,xy,57
+right,4,116,right_hand_thumb_tip,anatomical label,body75_xyz,58,xy,58,58,xy,58
+right,5,117,right_hand_index_mcp,anatomical label,body75_xyz,59,xy,59,59,xy,59
+right,6,118,right_hand_index_pip,anatomical label,body75_xyz,60,xy,60,60,xy,60
+right,7,119,right_hand_index_dip,anatomical label,body75_xyz,61,xy,61,61,xy,61
+right,8,120,right_hand_index_tip,anatomical label,body75_xyz,62,xy,62,62,xy,62
+right,9,121,right_hand_middle_mcp,anatomical label,body75_xyz,63,xy,63,63,xy,63
+right,10,122,right_hand_middle_pip,anatomical label,body75_xyz,64,xy,64,64,xy,64
+right,11,123,right_hand_middle_dip,anatomical label,body75_xyz,65,xy,65,65,xy,65
+right,12,124,right_hand_middle_tip,anatomical label,body75_xyz,66,xy,66,66,xy,66
+right,13,125,right_hand_ring_mcp,anatomical label,body75_xyz,67,xy,67,67,xy,67
+right,14,126,right_hand_ring_pip,anatomical label,body75_xyz,68,xy,68,68,xy,68
+right,15,127,right_hand_ring_dip,anatomical label,body75_xyz,69,xy,69,69,xy,69
+right,16,128,right_hand_ring_tip,anatomical label,body75_xyz,70,xy,70,70,xy,70
+right,17,129,right_hand_pinky_mcp,anatomical label,body75_xyz,71,xy,71,71,xy,71
+right,18,130,right_hand_pinky_pip,anatomical label,body75_xyz,72,xy,72,72,xy,72
+right,19,131,right_hand_pinky_dip,anatomical label,body75_xyz,73,xy,73,73,xy,73
+right,20,132,right_hand_pinky_tip,anatomical label,body75_xyz,74,xy,74,74,xy,74
+face_all,0,23,jaw contour,approximate face match,face_mesh_xyz,234,face18_proxy_xy,0,,absent,
+face_all,1,25,jaw contour,approximate face match,face_mesh_xyz,132,face18_proxy_xy,1,,absent,
+face_all,2,27,jaw contour,approximate face match,face_mesh_xyz,172,face18_proxy_xy,2,,absent,
+face_all,3,29,jaw contour,approximate face match,face_mesh_xyz,150,face18_proxy_xy,3,,absent,
+face_all,4,31,chin,approximate face match,face_mesh_xyz,152,face18_proxy_xy,4,,absent,
+face_all,5,33,jaw contour,approximate face match,face_mesh_xyz,379,face18_proxy_xy,5,,absent,
+face_all,6,35,jaw contour,approximate face match,face_mesh_xyz,397,face18_proxy_xy,6,,absent,
+face_all,7,37,jaw contour,approximate face match,face_mesh_xyz,361,face18_proxy_xy,7,,absent,
+face_all,8,39,jaw contour,approximate face match,face_mesh_xyz,454,face18_proxy_xy,8,,absent,
+face_all,9,83,inner lip corner,approximate face match,face_mesh_xyz,78,face18_proxy_xy,9,89,face53_xy,14
+face_all,10,84,upper inner lip,approximate face match,face_mesh_xyz,81,face18_proxy_xy,10,,absent,
+face_all,11,85,upper inner lip,approximate face match,face_mesh_xyz,13,face18_proxy_xy,11,,absent,
+face_all,12,86,upper inner lip,approximate face match,face_mesh_xyz,311,face18_proxy_xy,12,,absent,
+face_all,13,87,inner lip corner,approximate face match,face_mesh_xyz,308,face18_proxy_xy,13,112,face53_xy,37
+face_all,14,88,lower inner lip,approximate face match,face_mesh_xyz,402,face18_proxy_xy,14,126,face53_xy,51
+face_all,15,89,lower inner lip,approximate face match,face_mesh_xyz,14,face18_proxy_xy,15,80,face53_xy,5
+face_all,16,90,lower inner lip,approximate face match,face_mesh_xyz,178,face18_proxy_xy,16,103,face53_xy,28
+face_all,17,53,nose tip,approximate face match,face_mesh_xyz,1,face18_proxy_xy,17,75,face53_xy,0
