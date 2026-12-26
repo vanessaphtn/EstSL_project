@@ -297,3 +297,168 @@ print(batch["pose"].shape, batch["attention_mask"].shape, batch["labels"].shape)
 ```
 
 The Python function builds one loader at a time. Training examples are shuffled each epoch. Validation and test examples keep manifest order. The CPU check does not establish how many clips will fit in GPU memory during training.
+
+## 10. Check the pose-to-text model
+
+Run this CPU check after preparing the datasets and downloading the models. It loads a local pretrained text model, projects the pose frames and checks both the forward pass and text generation. It uses up to two training clips from each dataset and generates at most two new tokens per clip. It never updates weights or scores translation quality.
+
+```bash
+cd ~/EstSL_project
+mkdir -p results/logs
+ARCH_JOB_ID=$(sbatch --parsable --account=ealloc_ati-1-tran slurm/check_model.sbatch)
+echo "$ARCH_JOB_ID"
+```
+
+Check progress with the following commands. If you have logged in again, set `ARCH_JOB_ID` to the job number printed above.
+
+```bash
+cd ~/EstSL_project
+sacct -j "$ARCH_JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 25 "results/logs/model-${ARCH_JOB_ID}.out"
+```
+
+Expect `PASS asl`, `PASS estsl` and `MODEL ARCHITECTURE CHECK COMPLETE`, followed by Slurm status `COMPLETED` with exit code `0:0`. The two datasets can have different frame counts.
+
+```bash
+cat "results/model_check/${ARCH_JOB_ID}/config.json"
+column -s, -t "results/model_check/${ARCH_JOB_ID}/parameters.csv"
+column -s, -t "results/model_check/${ARCH_JOB_ID}/summary.csv"
+```
+
+### Default architecture and fine-tuning
+
+Our baseline uses **75 keypoints** per frame (33 pose points and 21 points per hand). The 150 XY values pass through one linear layer into the 768-dimensional embedding space of T5 v1.1 Base. The projection has 115,200 parameters. The full model has 247,693,056 parameters, all trainable by default.
+
+We follow [Uthus et al. (2023), Sections 4 and 5](https://arxiv.org/abs/2306.15162) in training a linear projection jointly with T5. Their input used 85 three-dimensional points. We use the shared XY layout for ASL and EstSL. We take every second frame, cap inputs at 256 frames and allow 128 target tokens. The configured batch size is 128 clips and the beam width is 5.
+
+| Component | Starting weights for the first ASL training run | During training |
+|---|---|---|
+| Pose projection | New, Xavier uniform, no bias | Learn the mapping from poses to T5 inputs |
+| T5 encoder and decoder | Pretrained text checkpoint | Fine-tune both |
+
+Xavier uniform scales the initial weights using the input and output widths. Omitting the bias keeps an all-zero frame at zero immediately after this linear layer. These are project settings. The pretrained T5 weights are preserved at initialization. Step 10 only checks the model. Later EstSL fine-tuning should restore the trained ASL projection and T5 weights together.
+
+For the facial keypoint comparison, use `--keypoints 128` to append 53 facial points. This changes the projection from 150 to 256 input values. The saved pose files stay unchanged. Use separate training runs with the same other settings. A projection trained on 75 points cannot directly accept 128 points.
+
+Step 9's stand-alone loader check retains the interim settings. Step 10 uses `PoseConfig.loader()` to pass the new settings to the same loader. If a sequence still exceeds 256 frames after taking every second frame, the loader samples uniformly from the retained frames.
+
+### Changing the model
+
+Append options after `slurm/check_model.sbatch`. To list all flags, run `python -m scripts.check_model --help` from the project root with the virtual environment active.
+
+| Option | Meaning |
+|---|---|
+| `--model` | `t5-v1_1-base` by default. Also supports `t5-small`, `t5-base`, `t5-large` and `mt5-base`. |
+| `--keypoints` | `75` by default. Choose `128` to add facial points. Input width is twice this value. Output width comes from the model. |
+| `--projection` | `linear` by default. For a multilayer perceptron (MLP), use `--projection mlp --hidden-dims 512 1024` for two hidden layers followed by an output layer. |
+| `--activation`, `--dropout` | MLP hidden layers only. Choose `relu` (default), `gelu`, `silu` or `tanh`. Dropout defaults to zero. |
+| `--normalization` | Projection layer normalization at `none` (default), `hidden`, `output` or `both`. Hidden normalization requires an MLP. |
+| `--bias`, `--init` | Enable projection biases or choose `xavier-uniform` (default), `xavier-normal` or `pytorch`. Pretrained weights are preserved. |
+| `--freeze-projection`, `--freeze-encoder`, `--freeze-decoder` | Independent switches. All are off by default. The projection starts with random weights in this check. |
+| `--frame-stride`, `--max-frames`, `--max-target-tokens` | Defaults are 2, 256 and 128 respectively. |
+| `--batch-size`, `--beams` | Defaults are 128 clips and 5 beams. The check limits the number of clips separately with `--check-size`. |
+| `--dataset`, `--target-language` | Check `asl`, `estsl` or `separate` (both independently). Default targets are English. For Estonian use `--model mt5-base --dataset estsl --target-language et`. |
+
+The encoder receives projected poses directly. Shared text embeddings therefore follow the decoder freeze flag. The parameter table counts shared weights once. Transformers may warn that it kept the vocabulary output weights separate for T5 v1.1 or mT5. The script checks this against the local checkpoint configuration.
+
+### Files used in this step
+
+| File | Purpose |
+|---|---|
+| `src/projection.py` | Builds the linear or MLP projection. |
+| `src/pose_model.py` | Loads T5 or mT5 and connects it to the projection. |
+| `scripts/check_model.py` | Imports that model and checks shapes, parameter counts, the forward pass and generation. |
+| `slurm/check_model.sbatch` | Runs the check on Rocket. |
+
+Uni-Sign requires a separate input adapter.
+
+## 11. Check the evaluation code
+
+Run this CPU check after Step 10. It checks the scoring code against known answers, then loads the local T5 v1.1 Base model with a newly initialized pose projection. It uses four validation clips per dataset and leaves the training and test splits untouched.
+
+**Use these scores only to check the software.** The script performs no training and loads no fine-tuned pose checkpoint. Empty predictions, repeated translations and zero BLEU scores can occur.
+
+### Submit the check on Rocket
+
+Run the following from the project root. Use your own Slurm account if it differs.
+
+```bash
+cd ~/EstSL_project
+module load python/3.10.20
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+mkdir -p results/logs
+
+EVAL_JOB_ID=$(sbatch --parsable --account=ealloc_ati-1-tran slurm/check_evaluation.sbatch)
+echo "$EVAL_JOB_ID"
+```
+
+Check progress with these commands. After reconnecting, set `EVAL_JOB_ID` to the number printed above.
+
+```bash
+sacct -j "$EVAL_JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 20 "results/logs/evaluation-${EVAL_JOB_ID}.out"
+```
+
+The default run should show the known-answer check, six dataset and pose checks, and `EVALUATION CHECK COMPLETE`. Confirm that Slurm reports `COMPLETED` with exit code `0:0`.
+
+### Read the outputs
+
+Each job writes a new folder under `results/evaluation_check/<job_id>/`.
+
+| File | Contents |
+|---|---|
+| `config.json` | Model settings, check arguments, actual batch size and package versions |
+| `scores.csv` | One row per dataset and pose condition, with six rows by default |
+| `predictions.csv` | One row per clip and condition, with 24 rows by default. Includes the original reference, generated text, target ID and source pose ID |
+
+```bash
+EVAL_DIR="results/evaluation_check/${EVAL_JOB_ID}"
+ls -lh "$EVAL_DIR"
+cat "$EVAL_DIR/scores.csv"
+```
+
+Keep these outputs out of Git because they include reference sentences.
+
+### What the check measures
+
+- **Masked cross-entropy** uses the correct preceding target tokens. Padding labels (`-100`) are ignored. The end token counts. Lower values are better.
+- **`cross_entropy`** gives every valid token equal weight across the entire sample. **`mean_clip_ce`** first averages over the tokens of each clip, then gives every clip equal weight, as in the interim validation runs.
+- **BLEU-1 through BLEU-4, chrF and chrF++** compare generated translations with the full reference sentences. The decoder sees only the pose and its frame mask during generation. The script scores each dataset and condition separately across all its predictions, including empty ones. Higher values are better.
+- **`shortened_targets`**, **`empty_predictions`** and **`unique_predictions`** help identify truncation, missing output and repeated translations.
+
+Use `sacrebleu==2.6.0` for the same scoring settings as the interim evaluation. BLEU is cumulative through each order, case-sensitive, with 13a tokenization, exponential smoothing and fixed order. Both chrF variants use character orders up to six and beta 2. chrF++ also uses word orders up to two. The CSV records metric signatures.
+
+### Change the check
+
+Append flags after `slurm/check_evaluation.sbatch`. The model and projection flags from Step 10 also apply.
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `--dataset` | `separate` | Run both datasets independently, or choose `asl` or `estsl` |
+| `--target-language` | `en` | Use `et` for EstSL alone or `native` for English ASL and Estonian EstSL. Both options require `--model mt5-base` |
+| `--pose-mode` | `real zero shuffle-clips` | Select one or more conditions |
+| `--check-size` | `4` | Maximum validation clips per dataset in manifest order |
+| `--batch-size` | `128` | Capped at the check size for this CPU job |
+| `--beams` | `5` | Set to `1` for greedy decoding |
+| `--max-new-tokens` | `12` | Short generation limit for this software check only |
+| `--max-target-tokens` | `128` | Label limit for loss. Full references are retained for text scoring |
+| `--seed` | `42` | Controls the fresh projection and shuffled pairs |
+| `--data-root`, `--models-dir` | `data/processed`, `models` | Local data and model folders |
+| `--output-root` | `results/evaluation_check` | Parent folder for the job output |
+| `--self-test-only` | Off | Run only the known-answer checks without loading weights or data |
+
+The default input has 75 keypoints. The loader selects every second frame and caps each sequence at 256 frames. The check uses the same target IDs in all three conditions. **Real** uses the matching pose. **Zero** keeps the original duration and replaces the coordinates with zeros. **Shuffle-clips** uses another sentence's pose from the same dataset and validation split. The replacement can have a different length and can come from outside the four selected targets.
+
+For an optional check with facial keypoints and greedy decoding, run
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/check_evaluation.sbatch \
+    --dataset estsl --keypoints 128 --pose-mode real --beams 1
+```
+
+To list every option, run `python -m scripts.check_evaluation --help` in the active environment.
+
+### Reuse during training
+
+`src/metrics.py` scores text. `src/evaluation.py` accepts a model, tokenizer and a loader built with `model.settings.loader()`. Call `evaluate(model, tokenizer, loader)` once per dataset. It uses the full supplied split and the model's generation settings unless explicitly limited, then restores the previous training mode. Use validation for checkpoint selection. Reserve the test split for final evaluation.
