@@ -462,3 +462,143 @@ To list every option, run `python -m scripts.check_evaluation --help` in the act
 ### Reuse during training
 
 `src/metrics.py` scores text. `src/evaluation.py` accepts a model, tokenizer and a loader built with `model.settings.loader()`. Call `evaluate(model, tokenizer, loader)` once per dataset. It uses the full supplied split and the model's generation settings unless explicitly limited, then restores the previous training mode. Use validation for checkpoint selection. Reserve the test split for final evaluation.
+
+## 12. Plan, train and fine-tune
+
+Everyone uses the same training code. Choose settings through arguments and give each run its own name. For a fair comparison, agree on the data splits, validation metric and decoding settings before starting. Change one experimental factor at a time. Keep the Git commit and the saved configuration with each result.
+
+### 12A. Check the setup on the CPU
+
+**Start here.** This job reads the training and validation manifests, builds the local model and optimizer, checks trainable parameters and calculates the budget. It does not update weights, generate translations or allocate a GPU.
+
+```bash
+cd ~/EstSL_project
+mkdir -p results/logs
+PLAN_JOB_ID=$(sbatch --parsable --account=ealloc_ati-1-tran slurm/check_training.sbatch)
+echo "$PLAN_JOB_ID"
+```
+
+Use your own Slurm account if it differs. After reconnecting, set `PLAN_JOB_ID` to the number printed above.
+
+```bash
+sacct -j "$PLAN_JOB_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 20 "results/logs/plan-${PLAN_JOB_ID}.out"
+cat "results/training_check/${PLAN_JOB_ID}/config.json"
+```
+
+Look for `TRAINING PLAN CHECK COMPLETE`, Slurm status `COMPLETED` and exit code `0:0`. The current ASL training split has 31,088 clips. A batch of 128 gives 243 updates per epoch, including a final batch of 112. With four clips per forward pass, a full update takes 32 backward passes. The code weights each contribution by its count of valid target tokens, including in the shorter final batch.
+
+[Uthus et al. (2023), Section 5.1](https://arxiv.org/abs/2306.15162) report T5 v1.1 Base, Adafactor, a learning rate of 0.001, batch size 128, 20,000 updates for How2Sign alone and five decoding beams. Our implementation uses Hugging Face Adafactor with external learning rates. The 75-point XY layout, micro-batch size, constant schedule, absence of warm-up and validation BLEU-4 checkpoint rule are project choices. We do not claim exact reproduction of T5X.
+
+The plan accepts the same settings as a new run. For example, preview an EstSL configuration with a different projection without starting training.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/check_training.sbatch \
+    --dataset estsl --epochs 3 --batch-size 8 \
+    --projection mlp --hidden-dims 512 1024 --best-metric chrF
+```
+
+### 12B. Verify a short GPU run
+
+**This command updates weights.** Use it when ready for a two-update software test. It uses a new folder and four validation targets. Keep the results separate from research runs.
+
+```bash
+CHECK_ID=$(sbatch --parsable --account=ealloc_ati-1-tran --time=00:20:00 \
+    slurm/train.sbatch run --dataset asl --max-steps 2 \
+    --batch-size 4 --micro-batch-size 2 --val-batch-size 2 \
+    --eval-every 1 --val-limit 4 --max-new-tokens 12 --log-every 1 \
+    --run-name "check_${USER}_$(date +%Y%m%d_%H%M%S)")
+echo "$CHECK_ID"
+```
+
+```bash
+sacct -j "$CHECK_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 20 "results/logs/train-${CHECK_ID}.out"
+```
+
+Expect two updates, two validation checks, a saved checkpoint and `TRAINING COMPLETE`. The log gives the run folder. Check both checkpoint files and two data rows in `training_history.csv`. GPU memory depends on sequence lengths and the model. Reduce `--micro-batch-size` or `--val-batch-size` if needed.
+
+### 12C. Run independent experiments
+
+These are examples for later experiments. Choose your own budgets and names. Each command submits a real GPU job. Wait for the ASL run to finish before using its checkpoint for transfer. Use the same architecture and keypoint count in both stages.
+
+**Train on ASL.** The example uses a one-epoch budget. Omitting both budget flags starts the 20,000-update ASL schedule.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/train.sbatch run \
+    --dataset asl --epochs 1 --run-name "${USER}_asl_75"
+```
+
+**Train on EstSL alone.** This starts with pretrained text weights and a new projection.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/train.sbatch run \
+    --dataset estsl --epochs 3 --batch-size 8 --best-metric chrF \
+    --run-name "${USER}_estsl_only"
+```
+
+**Transfer ASL to EstSL.** This restores the projection and language model together, then starts a fresh optimizer and schedule.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/train.sbatch run \
+    --dataset estsl --epochs 3 --batch-size 8 --best-metric chrF \
+    --init-from "results/${USER}_asl_75/checkpoints/best.pt" \
+    --run-name "${USER}_estsl_transfer"
+```
+
+**Train jointly.** Both datasets are evaluated separately. In this example, EstSL validation chrF selects the checkpoint.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/train.sbatch run \
+    --dataset both --epochs 1 --select-on estsl --best-metric chrF \
+    --run-name "${USER}_joint"
+```
+
+**Resume an interrupted run.** Supply the original run folder. The trainer reads its saved settings and restores the latest weights, optimizer, update number, random states and validation history. Work since the last save is repeated. Resume requires the original datasets, model folder and compatible environment. Do not start a second job in a folder that another job is using.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/train.sbatch resume "results/${USER}_asl_75"
+```
+
+### Training arguments
+
+Use the model, projection and freezing options from Step 10. Run `python -m scripts.train run --help` in the active environment for the complete list. Training always uses real poses. Validation uses matching poses and complete references. The test split stays out of checkpoint selection.
+
+| Argument | Default and use |
+|---|---|
+| `--dataset` | `asl`, `estsl` or `both`. Default `asl` |
+| `--target-language` | `en` for both datasets. Use `et` for EstSL alone or `native` for English ASL and Estonian EstSL. Both options require `--model mt5-base` |
+| `--estsl-share` | Joint training uses every clip once by default. A fraction such as `0.1` assigns 10% of epoch draws to EstSL. Epoch length is fixed. Smaller sources may repeat and larger sources may be subsampled |
+| `--init-from` | Optional Step 12 checkpoint. Match model, projection structure, activation, normalization, biases and keypoints. Freeze options can change |
+| `--epochs`, `--max-steps` | Choose one. A step is one optimizer update. A new ASL-only run defaults to 20,000 updates. Set an explicit budget for all other runs |
+| `--batch-size` | 128 clips per full optimizer update |
+| `--micro-batch-size`, `--accumulation-steps` | Choose one. Default is up to 4 clips per forward pass. An explicit accumulation count must divide the full batch size |
+| `--optimizer` | `adafactor` or `adamw`. Default `adafactor` |
+| `--pose-lr`, `--t5-lr` | Both default to 0.001. Set separately as needed. Changing optimizer keeps these defaults |
+| `--weight-decay`, `--gradient-clip` | Both default to 0. External gradient clipping applies to AdamW. Adafactor uses its internal update clipping |
+| `--schedule`, `--warmup-steps` | `constant` or `linear` decay. Default constant with zero warm-up updates |
+| `--precision`, `--gradient-checkpointing` | FP32 by default. Use `--precision bf16` for mixed precision training on supported hardware. Optional gradient checkpointing trades computation for memory. Validation runs in FP32 |
+| `--eval-every` | 0 evaluates after each epoch. A positive integer evaluates every N updates. The final update is always evaluated |
+| `--best-metric` | Maximize `BLEU-4` by default. Other choices are `BLEU-1`, `BLEU-2`, `BLEU-3`, `chrF`, `chrF++`, or minimize `cross_entropy` or `mean_clip_ce`. Ties keep the earlier checkpoint |
+| `--select-on` | Choose the validation dataset. Joint runs default to `estsl` |
+| `--patience` | 0 disables early stopping. Otherwise stop after this many consecutive validation checks without improvement |
+| `--val-batch-size`, `--beams` | 4 validation clips per batch and 5 beams. Set `--beams 1` for greedy decoding |
+| `--max-new-tokens`, `--val-limit` | Generation defaults to the target token cap. By default all validation clips are evaluated. Use a smaller validation limit only for software checks |
+| `--save-every`, `--log-every` | Save at each validation and every 250 updates. Set `--save-every 0` for validation saves only. Log every 25 updates by default |
+| `--seed`, `--workers` | Seed 42 and zero extra loader workers |
+| `--models-dir`, `--data-root` | Defaults are `models` and `data/processed` |
+| `--run-name`, `--device` | A new timestamped folder by default. Explicit names must be unused. Training defaults to `cuda`. Use `cpu` for local tests |
+
+### Saved results
+
+The Slurm output is in `results/logs/train-<job_id>.out`. Keep datasets, checkpoints and results outside Git. Save the command and Git revision with any results that you share.
+
+| File under `results/<run_name>/` | Contents |
+|---|---|
+| `config.json` | Arguments, resolved budget, model settings, trainable counts, manifest hashes, versions and Git revision |
+| `training.log` | Progress and validation summaries |
+| `training_history.csv` | One row per validation dataset per check. Training loss is averaged over valid tokens since the previous check. Times cover that training interval and the entire validation check. Joint runs repeat those times on both rows. Peak GPU allocation is cumulative within a job |
+| `checkpoints/best.pt` | Model and projection weights at the best validation check |
+| `checkpoints/latest.pt` | Complete restart state at the most recent save |
+
+The examples illustrate the commands. Equal epochs across different datasets can produce very different numbers of updates. Record each budget and agree on a comparison protocol before interpreting scores.
