@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import os
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +18,89 @@ import transformers
 from src.dataset import DATA, FACE_IDS, LANGUAGES, POSE_MODES, ROOT, frame_indices
 from src.evaluation import evaluate, write_csv
 from src.pose_model import PoseConfig, build_model
+
+
+EXTRA_MODES = ("mask", "shuffle-frames")
+
+
+def mask_count(points, percent):
+    """Round to the nearest whole keypoint, rounding half a point up."""
+    return math.floor(points * percent / 100 + 0.5)
+
+
+@dataclass
+class ControlledCollator:
+    """Transform sampled clips before padding, only in independent evaluation."""
+
+    original: object
+    mode: str
+    seed: int
+    points: int
+    count: int | None
+
+    @property
+    def max_target_tokens(self):
+        return self.original.max_target_tokens
+
+    def transform(self, row):
+        # A local RNG keeps each clip independent of batch size, workers and order.
+        # Excluding the percentage gives nested subsets at a fixed seed.
+        key = [self.seed, self.mode, row["dataset"], row["example_id"]]
+        digest = hashlib.sha256(json.dumps(key).encode()).digest()
+        rng = np.random.default_rng(int.from_bytes(digest[:16], "big"))
+        pose = row["pose"]
+        frames = len(pose)
+        if pose.shape != (frames, 2 * self.points) or not frames:
+            raise ValueError("Unexpected sampled pose dimensions")
+        out = dict(row)
+        if self.mode == "mask":
+            selected = rng.permutation(self.points)[:self.count].tolist()
+            xy = pose.clone().reshape(frames, self.points, 2)
+            xy[:, selected, :] = 0
+            out["pose"] = xy.reshape_as(pose)
+            # Observation masks remain diagnostics of the source recording.
+        elif self.mode == "shuffle-frames":
+            order = rng.permutation(frames)
+            # A single frame cannot be shuffled. Avoid identity for longer clips.
+            while frames > 1 and np.array_equal(order, np.arange(frames)):
+                order = rng.permutation(frames)
+            order = torch.from_numpy(order.astype(np.int64, copy=False))
+            for name in ("pose", "frame_indices", "observed_mask", "imputed_mask", "usable_mask"):
+                out[name] = row[name].index_select(0, order)
+        else:
+            raise ValueError(f"Unknown control {self.mode}")
+        return out
+
+    def __call__(self, rows):
+        return self.original([self.transform(row) for row in rows])
+
+
+def conditions(args, points):
+    """One evaluation pass per mode or requested masking level."""
+    for mode in args.pose_mode:
+        if mode == "mask":
+            for percent in args.mask_percent:
+                yield mode, percent, mask_count(points, percent)
+        elif mode == "zero":
+            yield mode, 100, points
+        elif mode == "real":
+            yield mode, 0, 0
+        else:
+            yield mode, None, None
+
+
+def check_endpoints(dataset, endpoints):
+    """When requested together, 0% should reproduce real and 100% should reproduce zero."""
+    for mode, percent in (("real", 0), ("zero", 100)):
+        if mode not in endpoints or percent not in endpoints:
+            continue
+        for ref, test in zip(endpoints[mode], endpoints[percent], strict=True):
+            fields = ("example_id", "pose_id", "frames", "tokens", "prediction")
+            if any(ref[k] != test[k] for k in fields) or not math.isclose(
+                ref["loss_sum"], test["loss_sum"], rel_tol=1e-5, abs_tol=1e-5
+            ):
+                raise RuntimeError(f"{mode} and {percent}% differ for {ref['example_id']}")
+        print(f"PASS {dataset} mask {percent}% matches {mode} ({len(endpoints[mode])} clips)")
 
 
 def arguments():
@@ -40,7 +123,10 @@ def arguments():
         help="Default is the checkpoint selection dataset",
     )
     p.add_argument("--split", choices=("val", "test"), help="Default val")
-    p.add_argument("--pose-mode", nargs="+", choices=POSE_MODES, help="Default real")
+    p.add_argument("--pose-mode", nargs="+", choices=(*POSE_MODES, *EXTRA_MODES),
+                   help="Default real. Use mask with --mask-percent.")
+    p.add_argument("--mask-percent", type=float, nargs="+", metavar="P",
+                   help="One or more percentages from 0 to 100. Example: 25 50 75 90")
     p.add_argument(
         "--target-language",
         choices=LANGUAGES,
@@ -52,7 +138,7 @@ def arguments():
     )
     p.add_argument("--beams", type=int, help="1 for greedy, otherwise beam search")
     p.add_argument("--max-new-tokens", type=int, help="Override the saved decoding cap")
-    p.add_argument("--seed", type=int, help="Pairing seed for shuffled poses")
+    p.add_argument("--seed", type=int, help="Seed for clip pairing, frame order and keypoint masks")
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("--models-dir", type=Path, default=ROOT / "models")
     p.add_argument("--data-root", type=Path, default=DATA)
@@ -69,6 +155,17 @@ def arguments():
         p.error("Counts must be positive. Omit --limit for the full split.")
     if a.pose_mode and len(a.pose_mode) != len(set(a.pose_mode)):
         p.error("Specify each pose condition only once")
+    if a.mask_percent is not None:
+        if any(not 0 <= v <= 100 for v in a.mask_percent):
+            p.error("--mask-percent values must be between 0 and 100")
+        if len(set(a.mask_percent)) != len(a.mask_percent):
+            p.error("Specify each masking percentage only once")
+        if a.pose_mode is None:
+            a.pose_mode = ["mask"]
+        if "mask" not in a.pose_mode:
+            p.error("Include mask in --pose-mode when setting --mask-percent")
+    elif a.pose_mode and "mask" in a.pose_mode:
+        p.error("Supply --mask-percent with --pose-mode mask")
     if a.verify_history:
         if a.split == "test" or any(
             v is not None
@@ -247,21 +344,30 @@ def main():
     metrics, predictions, checks = [], [], []
     for dataset in datasets:
         target_ids = None
-        for mode in a.pose_mode:
+        endpoints = {}
+        points = model.settings.keypoints
+        for mode, percent, count in conditions(a, points):
+            # The normal loader still selects frames from the checkpoint settings.
             loader = model.settings.loader(
                 tokenizer,
                 dataset=dataset,
                 split=a.split,
                 target_language=a.target_language,
-                pose_mode=mode,
+                pose_mode="real" if mode in EXTRA_MODES else mode,
                 seed=a.seed,
                 batch_size=a.batch_size,
                 workers=a.workers,
                 root=a.data_root,
                 shuffle=False,
             )
+            if mode in EXTRA_MODES:
+                loader.collate_fn = ControlledCollator(
+                    loader.collate_fn, mode, a.seed, points, count
+                )
+            description = mode if mode != "mask" else f"mask {percent:g}% ({count}/{points})"
             print(
-                f"Scoring {dataset} {a.split} {mode}, {min(a.limit or len(loader.dataset), len(loader.dataset))} clips"
+                f"Scoring {dataset} {a.split} {description}, "
+                f"{min(a.limit or len(loader.dataset), len(loader.dataset))} clips"
             )
             scores, rows = evaluate(
                 model,
@@ -277,12 +383,24 @@ def main():
             target_ids = ids
             if a.verify_history and mode == "real":
                 checks.extend(check_history(run, step, scores))
+            if mode in ("real", "zero"):
+                endpoints[mode] = rows
+            elif mode == "mask" and percent in (0, 100):
+                endpoints[percent] = rows
+            # Add independent-evaluation fields only after comparing the training schema.
+            control = dict(pose_mode=mode, seed=a.seed, mask_percent=percent,
+                           masked_keypoints=count)
+            scores.update(control)
+            for row in rows:
+                row.update(control)
             metrics.append({"checkpoint": a.checkpoint.name, "step": step, **scores})
             predictions.extend(rows)
             print(
                 f"  CE={scores['cross_entropy']:.6f}  BLEU-4={scores['BLEU-4']:.4f}  "
                 f"chrF={scores['chrF']:.4f}  chrF++={scores['chrF++']:.4f}"
             )
+        if a.verify_history:
+            check_endpoints(dataset, endpoints)
     write_csv(output / "predictions.csv", predictions)
     write_csv(output / "scores.csv", metrics)
     if a.verify_history:

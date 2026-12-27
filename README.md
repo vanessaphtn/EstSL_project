@@ -275,9 +275,62 @@ head -n 5 "$OUT/predictions.csv"
 Keep the pretrained model and tokenizer in `models/` and the run files together. The evaluator restores the saved architecture and writes a new `config.json`, `scores.csv` and `predictions.csv`. Predictions include the target ID, source pose ID, full reference and generated sentence. Keep these files private. When you use `--run-name` for evaluation, replace the job number in the output path with that name.
 
 - **Checkpoint selection.** Use validation to choose the model and decoding settings. Reserve `--split test` for the final evaluation. Use the same checkpoint and decoding settings for all pose conditions.
-- **Pose controls.** Use `--pose-mode real zero shuffle-clips` to score the same reference IDs three ways. Zero keeps each sequence's length and sets all coordinates to zero. Shuffling supplies a pose for another sentence from the same split and dataset. Compare both controls with real poses and inspect repeated predictions.
 - **Loss.** Under teacher forcing the decoder receives the correct preceding tokens. `cross_entropy` weights each valid target token equally. `mean_clip_ce` gives each clip equal weight. Padding labels are ignored. Lower is better.
 - **Translation quality.** BLEU-1 through BLEU-4, chrF and chrF++ score generated sentences against full references. Higher is better. Report the split, example count, decoding settings and SacreBLEU signatures. Check `shortened_targets`, `empty_predictions` and `unique_predictions` for truncation and repeated output.
+
+### Check whether the model uses the pose
+
+These controls run during independent evaluation only. They leave the trained weights, saved data and training procedure unchanged. Each condition scores the same reference sentences. Compare real poses with each control using the same checkpoint and decoding settings.
+
+| Mode | What the model receives |
+|---|---|
+| `real` | The matching pose sequence in its original order |
+| `shuffle-clips` | An intact clip for a different sentence from the same dataset and split. Its length may differ. |
+| `shuffle-frames` | The same clip with its sampled frames randomly reordered before padding. A single frame stays unchanged. |
+| `mask` | Both coordinates of the chosen keypoints set to zero in every sampled frame of the clip |
+| `zero` | All pose coordinates set to zero, retaining the sampled length of each clip |
+
+Use the following command for the full EstSL validation split. Set `RUN` to your training folder name first.
+
+```bash
+EVAL_JOB=$(sbatch --parsable --account="$ACCOUNT" slurm/evaluate.sbatch \
+    --checkpoint "results/$RUN/checkpoints/best.pt" \
+    --dataset estsl --split val --seed 42 \
+    --pose-mode real shuffle-clips shuffle-frames mask zero \
+    --mask-percent 25 50 75 90)
+echo "Job $EVAL_JOB   results/evaluation/$EVAL_JOB"
+```
+
+Each percentage gets its own pass. This example produces eight score rows and 200 predictions for 25 clips. Without `--limit`, validation covers 25 EstSL or 1,739 ASL clips. Run `--split test` separately after model selection for 27 EstSL or 2,349 ASL clips. For large runs, split the conditions across jobs if needed.
+
+The evaluator restores the checkpoint's frame stride, frame cap and keypoint count. A stride of 2 takes frames 0, 2, 4 and so on. It applies the frame cap once. The frame shuffle and masks use those same frames.
+
+Masking selects a random subset per clip, held constant across its frames. At the same seed, higher percentages include the lower percentages' keypoints. The count is rounded to the nearest whole point with halves rounded up. At 50%, this selects 38 of 75 or 64 of 128. Positions already missing can be selected. The CSV columns `mask_percent`, `masked_keypoints` and `seed` record the requested percentage, selected count and seed. Change `--seed` to repeat the controls with a different random selection.
+
+<details>
+<summary>Verify the controls on Rocket with a saved checkpoint</summary>
+
+Set `RUN` to an EstSL or joint run that has its original configuration, training history and checkpoint. For an ASL-only run use `--dataset asl`. The check reproduces the saved validation settings, including any original validation limit.
+
+```bash
+CHECK_JOB=$(sbatch --parsable --account="$ACCOUNT" slurm/evaluate.sbatch \
+    --checkpoint "results/$RUN/checkpoints/best.pt" \
+    --dataset estsl --verify-history --seed 42 \
+    --pose-mode real zero shuffle-clips shuffle-frames mask \
+    --mask-percent 0 25 50 75 90 100)
+echo "$CHECK_JOB"
+```
+
+After the job finishes, check the following output.
+
+```bash
+sacct -j "$CHECK_JOB" --format=JobID,State,Elapsed,ExitCode
+tail -n 30 "results/logs/inference-$CHECK_JOB.out"
+```
+
+Look for two `PASS` lines confirming 0% matches real and 100% matches zero, followed by `VALIDATION HISTORY MATCHED` and `INDEPENDENT EVALUATION COMPLETE`. This check intentionally repeats the two endpoints. For routine evaluation use the shorter list above.
+
+</details>
 
 <details>
 <summary>Final EstSL test evaluation after model selection</summary>
@@ -390,11 +443,12 @@ python -m scripts.evaluate --help
 | `--checkpoint` | Required path to the saved pose-to-text model |
 | `--dataset`, `--split` | Defaults to the selection dataset and `val`. Choose `asl`, `estsl` or `both` and `val` or `test` |
 | `--target-language` | Uses the saved reference setting. Override with `en`, `et` for EstSL or `native`. This changes scoring references only |
-| `--pose-mode` | `real` by default. Accepts one or more of `real zero shuffle-clips` |
+| `--pose-mode` | `real` by default. Accepts `real zero shuffle-clips shuffle-frames mask` in any order |
+| `--mask-percent` | One or more percentages from 0 to 100, including decimals. Required for `mask`. Used alone, selects only the masking passes. |
 | `--limit` | All clips by default. Set a positive count per dataset for a quick check |
 | `--batch-size` | Saved validation batch size or 4 |
 | `--beams`, `--max-new-tokens` | Saved decoding settings. Without a saved generation limit, use the target token cap |
-| `--seed`, `--workers` | Saved seed or 42 for shuffled poses. Zero extra workers by default |
+| `--seed`, `--workers` | Saved seed or 42 for clip pairing, frame shuffling and keypoint masking. Zero extra workers by default |
 | `--data-root`, `--models-dir`, `--device` | `data/processed`, `models` and `cuda`. Use `cpu` for local checks |
 | `--run-name` | Unused folder name under `results/evaluation/`. Defaults to the Slurm job ID or a local timestamp |
 | `--verify-history` | Recompute validation at the saved step. Keep the original run folder, configuration, history and manifests. Omit language, batch size, decoding and limit overrides |
