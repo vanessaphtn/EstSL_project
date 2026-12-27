@@ -602,3 +602,102 @@ The Slurm output is in `results/logs/train-<job_id>.out`. Keep datasets, checkpo
 | `checkpoints/latest.pt` | Complete restart state at the most recent save |
 
 The examples illustrate the commands. Equal epochs across different datasets can produce very different numbers of updates. Record each budget and agree on a comparison protocol before interpreting scores.
+
+## 13. Evaluate a saved checkpoint
+
+Use `scripts/evaluate.py` to restore the pose projection and T5 or mT5 weights from Step 12. It loads the saved model settings, including the 75- or 128-point layout, frame stride and frame cap. It does not update weights. It writes results to a new folder for each evaluation.
+
+### 13A. Verify the Step 12B checkpoint
+
+From the repository root, list the verification runs.
+
+```bash
+cd ~/EstSL_project
+mkdir -p results/logs
+ls -d results/check_*/checkpoints/best.pt
+```
+
+Set `RUN` to the actual training folder. Keep its `config.json`, `training_history.csv` and `checkpoints/best.pt` together. The local model and tokenizer from Step 8 must also be available. Change the Slurm account if needed.
+
+```bash
+RUN="results/REPLACE_WITH_YOUR_RUN_NAME"
+EVAL_ID=$(sbatch --parsable --account=ealloc_ati-1-tran --time=00:20:00 \
+    slurm/evaluate.sbatch --checkpoint "$RUN/checkpoints/best.pt" \
+    --verify-history --pose-mode real zero shuffle-clips)
+echo "$EVAL_ID"
+```
+
+The check repeats the validation settings used at the saved step. The short Step 12B job used four validation clips, batches of two, five beams and up to 12 generated tokens. All three conditions use the same reference IDs. Only the matching poses have historical scores to compare. The other two conditions verify that the controls run correctly.
+
+Check progress once with the following commands. After reconnecting, set `EVAL_ID` to the job number printed above.
+
+```bash
+sacct -j "$EVAL_ID" --format=JobID,State,Elapsed,ExitCode
+tail -n 25 "results/logs/inference-${EVAL_ID}.out"
+```
+
+Look for `VALIDATION HISTORY MATCHED`, `INDEPENDENT EVALUATION COMPLETE` and Slurm status `COMPLETED` with exit code `0:0`. Then inspect the results.
+
+```bash
+OUT="results/evaluation/$EVAL_ID"
+ls -lh "$OUT"
+cat "$OUT/scores.csv"
+head -n 5 "$OUT/predictions.csv"
+```
+
+For the four-clip check, expect three score rows and 12 prediction rows. This checks software reproducibility. Use a trained checkpoint and a complete split for research results.
+
+### 13B. Evaluate a complete split later
+
+Set `RUN` to the chosen experiment folder. Omitting `--verify-history` and `--limit` scores the entire requested split. The example uses matching ASL poses and explicitly sets the generation cap to 128 tokens.
+
+```bash
+sbatch --account=ealloc_ati-1-tran slurm/evaluate.sbatch \
+    --checkpoint "$RUN/checkpoints/best.pt" \
+    --dataset asl --split val --beams 5 --max-new-tokens 128
+```
+
+For EstSL, use `--dataset estsl`. Reserve `--split test` until the model and decoding settings have been chosen using validation. To compare pose conditions, append `--pose-mode real zero shuffle-clips`. A full comparison takes longer than one evaluation.
+
+### 13C. Translate a single processed clip
+
+Set `CLIP` to one prepared NPZ file. A reference sentence and manifest are unnecessary for this mode.
+
+```bash
+CLIP="data/processed/estsl/features/REPLACE_WITH_CLIP_ID.npz"
+sbatch --account=ealloc_ati-1-tran slurm/evaluate.sbatch \
+    --checkpoint "$RUN/checkpoints/best.pt" --pose-file "$CLIP"
+```
+
+The input must contain normalized `features` with 150 XY values per frame. A 128-point model also needs `face53_xy` and `face53_mp_ids` in the shared order. This command saves a prediction without computing scores.
+
+### Options
+
+| Argument | Meaning |
+|---|---|
+| `--checkpoint` | Required path to Step 12 `best.pt` or `latest.pt`. The latter can contain an intermediate step without validation |
+| `--verify-history` | Reproduce the original validation row at the checkpoint step. Requires the original run folder and the same dataset manifest. Omit decoding, language, batch size and limit overrides |
+| `--dataset` | `asl`, `estsl` or `both`. Defaults to the checkpoint selection dataset. Combined evaluations produce separate scores |
+| `--split` | `val` by default, or `test` for final evaluation |
+| `--pose-mode` | `real` by default. Also accepts `zero` and `shuffle-clips` together or separately |
+| `--target-language` | Reference language, inherited from training. Choose `en`, `et` for EstSL, or `native`. This changes which references are scored and does not instruct the decoder to switch languages |
+| `--limit` | First N target clips in manifest order per dataset. Omit for all clips during ordinary evaluation |
+| `--batch-size` | Defaults to the saved validation batch size, or 4 if unavailable. Reduce it to lower memory use |
+| `--beams`, `--max-new-tokens` | Defaults to saved decoding settings. A standalone checkpoint without the run configuration falls back to its target token cap. One beam selects greedy decoding |
+| `--seed`, `--workers` | Shuffled-pose seed from the run or 42. Data loading uses zero extra workers by default |
+| `--data-root`, `--models-dir` | Defaults are the current project's `data/processed` and `models` folders |
+| `--device`, `--run-name` | Slurm uses `cuda`. Choose `cpu` for a local check. A unique name overrides the job ID or local timestamp |
+| `--pose-file` | One processed NPZ. Use without dataset, split, language, pose mode, batch size, limit or verification arguments |
+
+### Output
+
+The Slurm log is in `results/logs/inference-<job_id>.out`. Outputs are in `results/evaluation/<job_id_or_run_name>/`. Existing evaluation folders are protected against overwriting.
+
+| File | Contents |
+|---|---|
+| `config.json` | Checkpoint path and step, model settings, evaluation options, manifest hashes and software versions |
+| `predictions.csv` | Generated sentences. Dataset evaluation also includes the full references and source pose IDs |
+| `scores.csv` | Dataset evaluation only. Includes both cross-entropy averages, BLEU-1 through BLEU-4, chrF, chrF++ and metric signatures |
+| `history_check.csv` | Verification only. Compares saved and recomputed fields and marks any mismatches |
+
+History verification compares aggregate scores and counts. Step 12 did not store the original generated sentences. If a comparison fails, inspect the failed fields before drawing conclusions. Keep all data, predictions and checkpoints outside Git.
