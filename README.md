@@ -285,7 +285,6 @@ These controls run during independent evaluation only. They leave the trained we
 | Mode | What the model receives |
 |---|---|
 | `real` | The matching pose sequence in its original order |
-| `shuffle-clips` | An intact clip for a different sentence from the same dataset and split. Its length may differ. |
 | `shuffle-frames` | The same clip with its sampled frames randomly reordered before padding. A single frame stays unchanged. |
 | `mask` | Both coordinates of the chosen keypoints set to zero in every sampled frame of the clip |
 | `zero` | All pose coordinates set to zero, retaining the sampled length of each clip |
@@ -296,12 +295,12 @@ Use the following command for the full EstSL validation split. Set `RUN` to your
 EVAL_JOB=$(sbatch --parsable --account="$ACCOUNT" slurm/evaluate.sbatch \
     --checkpoint "results/$RUN/checkpoints/best.pt" \
     --dataset estsl --split val --seed 42 \
-    --pose-mode real shuffle-clips shuffle-frames mask zero \
+    --pose-mode real shuffle-frames mask zero \
     --mask-percent 25 50 75 90)
 echo "Job $EVAL_JOB   results/evaluation/$EVAL_JOB"
 ```
 
-Each percentage gets its own pass. This example produces eight score rows and 200 predictions for 25 clips. Without `--limit`, validation covers 25 EstSL or 1,739 ASL clips. Run `--split test` separately after model selection for 27 EstSL or 2,349 ASL clips. For large runs, split the conditions across jobs if needed.
+Each percentage gets its own pass. This example produces seven score rows and 175 predictions for 25 clips. Without `--limit`, validation covers 25 EstSL or 1,739 ASL clips. Run `--split test` separately after model selection for 27 EstSL or 2,349 ASL clips. For large runs, split the conditions across jobs if needed.
 
 The evaluator restores the checkpoint's frame stride, frame cap and keypoint count. A stride of 2 takes frames 0, 2, 4 and so on. It applies the frame cap once. The frame shuffle and masks use those same frames.
 
@@ -316,7 +315,7 @@ Set `RUN` to an EstSL or joint run that has its original configuration, training
 CHECK_JOB=$(sbatch --parsable --account="$ACCOUNT" slurm/evaluate.sbatch \
     --checkpoint "results/$RUN/checkpoints/best.pt" \
     --dataset estsl --verify-history --seed 42 \
-    --pose-mode real zero shuffle-clips shuffle-frames mask \
+    --pose-mode real zero shuffle-frames mask \
     --mask-percent 0 25 50 75 90 100)
 echo "$CHECK_JOB"
 ```
@@ -443,12 +442,12 @@ python -m scripts.evaluate --help
 | `--checkpoint` | Required path to the saved pose-to-text model |
 | `--dataset`, `--split` | Defaults to the selection dataset and `val`. Choose `asl`, `estsl` or `both` and `val` or `test` |
 | `--target-language` | Uses the saved reference setting. Override with `en`, `et` for EstSL or `native`. This changes scoring references only |
-| `--pose-mode` | `real` by default. Accepts `real zero shuffle-clips shuffle-frames mask` in any order |
+| `--pose-mode` | `real` by default. Accepts `real zero shuffle-frames mask` in any order |
 | `--mask-percent` | One or more percentages from 0 to 100, including decimals. Required for `mask`. Used alone, selects only the masking passes. |
 | `--limit` | All clips by default. Set a positive count per dataset for a quick check |
 | `--batch-size` | Saved validation batch size or 4 |
 | `--beams`, `--max-new-tokens` | Saved decoding settings. Without a saved generation limit, use the target token cap |
-| `--seed`, `--workers` | Saved seed or 42 for clip pairing, frame shuffling and keypoint masking. Zero extra workers by default |
+| `--seed`, `--workers` | Saved seed or 42 for frame shuffling and keypoint masking. Zero extra workers by default |
 | `--data-root`, `--models-dir`, `--device` | `data/processed`, `models` and `cuda`. Use `cpu` for local checks |
 | `--run-name` | Unused folder name under `results/evaluation/`. Defaults to the Slurm job ID or a local timestamp |
 | `--verify-history` | Recompute validation at the saved step. Keep the original run folder, configuration, history and manifests. Omit language, batch size, decoding and limit overrides |
@@ -533,7 +532,7 @@ After it finishes, reproduce the saved aggregate validation scores. The result f
 ```bash
 sbatch --account="$ACCOUNT" --time=00:20:00 slurm/evaluate.sbatch \
     --checkpoint "results/$CHECK/checkpoints/best.pt" \
-    --verify-history --pose-mode real zero shuffle-clips
+    --verify-history --pose-mode real zero shuffle-frames
 ```
 
 The accumulation check expects `best.pt` at step 1 and `latest.pt` at step 2 in that two-update run. The resume check only needs EstSL and T5 v1.1 Base. It creates its own temporary EstSL runs and compares interrupted and continuous training.
@@ -574,5 +573,3 @@ Use the commands in [Train or fine-tune](#train-or-fine-tune). Start with the sa
 | 3. EstSL only | How well can we translate without ASL training? | Run B as the shared control. Repeat B with `--model mt5-base --target-language en` and then `--model mt5-base --target-language et`. Use a unique `--run-name` each time. |
 
 Compare the three **English** baselines first. Match the number of EstSL training passes in B, C and D and record total updates and GPU time. Joint training processes many more clips per pass. For the language study, keep mT5 fixed, score each language against its own references and inspect the same clips in both languages. A higher score in one language alone cannot establish that its translations are better.
-
-Member 3 can also collect the three members' EstSL results and run the real, zero and shuffled pose checks on the selected checkpoints. Report chrF, chrF++ and BLEU-4 with the seed and split. With just 27 test clips, repeat the main comparisons across the same seeds if resources allow.
